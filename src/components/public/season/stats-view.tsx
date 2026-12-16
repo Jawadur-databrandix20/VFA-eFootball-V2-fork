@@ -16,6 +16,7 @@ import { goalsPerMatch } from "@/server/public/leaderboard-facts";
 import { ResponsiveTable, type Column } from "@/components/ui/responsive-table";
 import { matchesText } from "@/lib/filter";
 import { SearchNoMatches } from "@/components/ui/no-matches";
+import { MvpRace } from "@/components/public/season/mvp-race";
 
 /** Leaderboards for one season — live or archived. */
 export async function StatsView({
@@ -162,6 +163,7 @@ export async function StatsView({
           />
         )}
       </div>
+      <MvpRace seasonId={seasonId} />
       <FloatingBackToTop />
     </>
   );

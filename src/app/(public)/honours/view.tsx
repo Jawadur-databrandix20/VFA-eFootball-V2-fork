@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { PageContainer } from "@/components/ui/page-container";
-import { Trophy, Medal } from "lucide-react";
+import { Trophy, Medal, Star } from "lucide-react";
 import {
   listSeasonHonours,
   getTitleTable,
@@ -8,6 +8,8 @@ import {
   type TitleRow,
 } from "@/server/public/honours";
 import { getAllCompetitionAwards } from "@/server/public/awards";
+import { getAllSeasonMvps, type AwardOutcome } from "@/server/public/player-points";
+import { listSeasons } from "@/server/public/seasons";
 import { EmptyState } from "@/components/public/empty-state";
 import { Badge } from "@/components/ui/badge";
 import { Surface } from "@/components/ui/surface";
@@ -150,11 +152,27 @@ export async function HonoursPage({
   searchParams: Promise<{ q?: string }>;
 }) {
   const q = ((await searchParams).q ?? "").trim();
-  const [allSeasons, allTitles, players] = await Promise.all([
+  const [allSeasons, allTitles, players, seasonRows] = await Promise.all([
     listSeasonHonours(),
     getTitleTable(),
     getAllCompetitionAwards(),
+    listSeasons(),
   ]);
+
+  // Each closed season's MVP (worked out from the points, or the admins' pick).
+  const closed = seasonRows.filter((season) => season.status === "completed");
+  const mvpById = await getAllSeasonMvps(closed.map((season) => season.id));
+  const mvpBySlug = new Map(
+    closed.flatMap((season) => {
+      const mvp = mvpById.get(season.id);
+      return mvp ? [[season.slug, mvp] as const] : [];
+    }),
+  );
+  const mvpNames = (slug: string) => {
+    const mvp = mvpBySlug.get(slug);
+    if (!mvp) return [];
+    return mvp.winner ? [mvp.winner.playerName] : mvp.tied.map((player) => player.playerName);
+  };
 
   /*
     "What has this club ever won" is the question this page is asked, and
@@ -187,7 +205,12 @@ export async function HonoursPage({
               matchesText([competition.competitionName], q),
           ),
         }))
-        .filter((season) => season.competitions.length > 0)
+        .filter(
+          (season) =>
+            season.competitions.length > 0 ||
+            // The MVP is on this page too: a search for them finds their season.
+            mvpNames(season.seasonSlug).some((name) => matchesText([name], q)),
+        )
     : allSeasons;
 
   const titles = q
@@ -254,6 +277,7 @@ export async function HonoursPage({
             {seasons.map((season) => (
               <section key={season.seasonSlug} className="flex flex-col gap-3">
                 <h2 className="text-subtitle font-display text-fg">{season.seasonName}</h2>
+                <SeasonMvp mvp={mvpBySlug.get(season.seasonSlug)} />
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   {season.competitions.map((competition) => (
                     <div
@@ -321,5 +345,33 @@ export async function HonoursPage({
         )}
       </div>
     </PageContainer>
+  );
+}
+
+/** The season's MVP: the points' winner or the admins' pick, or the players level at the top. */
+function SeasonMvp({ mvp }: { mvp: AwardOutcome | undefined }) {
+  if (!mvp) return null;
+  const winner = mvp.winner;
+  return (
+    <p className="flex flex-wrap items-center gap-x-1.5 text-body text-fg-muted">
+      <Star className="size-4 shrink-0 text-warning" aria-hidden="true" />
+      <span className="text-fg-subtle">MVP of the Season:</span>
+      {winner ? (
+        <>
+          <Link href={`/players/${winner.playerId}`} className={PLAYER_LINK}>
+            {winner.playerName}
+          </Link>
+          <span className="text-small text-fg-subtle">
+            {[winner.teamName, winner.points !== null ? `${winner.points} pts` : null]
+              .filter(Boolean)
+              .join(" · ")}
+          </span>
+        </>
+      ) : (
+        <span>
+          {mvp.tied.map((player) => player.playerName).join(", ")} — level, for the admins to decide
+        </span>
+      )}
+    </p>
   );
 }

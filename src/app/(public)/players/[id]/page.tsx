@@ -19,6 +19,7 @@ import {
   getPlayerCareer,
 } from "@/server/public/stats";
 import { getPlayerAwardCounts } from "@/server/public/awards";
+import { getPlayerAwardTally } from "@/server/public/player-points";
 import { getPlayerHonours } from "@/server/public/honours";
 import { HonoursStrip } from "@/components/public/honours-strip";
 import { TeamCrest } from "@/components/public/team-crest";
@@ -81,7 +82,7 @@ export default async function PlayerPage({
   // Between seasons nothing is live; the ranking then speaks for the season just finished.
   const rankSeason = season ?? seasons.find((s) => s.status === "completed") ?? null;
 
-  const [stats, honours, motm, awards, career, scorers, assisters, friendlyData] = await Promise.all([
+  const [stats, honours, motm, awards, career, scorers, assisters, friendlyData, tally] = await Promise.all([
     season
       ? getPlayerStats(player.id, season.id)
       : Promise.resolve({ goals: 0, assists: 0, involvement: 0, perCompetition: [] }),
@@ -93,6 +94,8 @@ export default async function PlayerPage({
     rankSeason ? getLeaderboard({ seasonId: rankSeason.id, metric: "goals", limit: 1000 }) : Promise.resolve([]),
     rankSeason ? getLeaderboard({ seasonId: rankSeason.id, metric: "assists", limit: 1000 }) : Promise.resolve([]),
     getFriendlyData(),
+    // Player of the Week and MVP, final ones only: the picks and the automatic ones.
+    getPlayerAwardTally(player.id, seasons.map((s) => s.id)),
   ]);
   /*
     Friendlies (0057) count by default, like any match: this season's goals and
@@ -213,8 +216,11 @@ export default async function PlayerPage({
           />
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
             {/* Shown only where there is one, so a page is not four zeroes wide. */}
-            {awards.week > 0 ? (
-              <StatTile label="Player of the week" value={awards.week} hint="All seasons" />
+            {tally.mvp > 0 ? (
+              <StatTile label="MVP of the Season" value={tally.mvp} hint="All seasons" />
+            ) : null}
+            {tally.week > 0 ? (
+              <StatTile label="Player of the week" value={tally.week} hint="All seasons" />
             ) : null}
             {awards.tournament > 0 ? (
               <StatTile

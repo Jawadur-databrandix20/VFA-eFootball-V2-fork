@@ -6,10 +6,9 @@ import { FilterBar, FilterSelect } from "@/components/ui/filters";
  * One filter, because there is only one question this page gets asked.
  *
  * Not "search the awards" — there are nineteen Gameweeks and four
- * competitions, and nobody is hunting for one by name. What an admin wants at
- * the end of a Gameweek is the list of weeks that still need a pick, and
- * before that the page was nineteen identical cards with no way to tell which
- * of them were done.
+ * competitions, and nobody is hunting for one by name. Player of the week is
+ * worked out from the points, so what an admin wants is the weeks that still
+ * have no winner: the top level on every tie-break, waiting for a decision.
  *
  * The default is deliberately everything. A work queue that hides finished
  * rows before you have asked it to is a page that has lost your data as far as
@@ -23,8 +22,8 @@ export function AwardFilters() {
         allLabel="All Gameweeks"
         label="Which Gameweeks"
         options={[
-          { value: "awaiting", label: "Still to pick" },
-          { value: "chosen", label: "Already picked" },
+          { value: "awaiting", label: "Needs a decision" },
+          { value: "chosen", label: "Has a winner" },
         ]}
         className="sm:w-56"
       />

@@ -5,7 +5,7 @@ import { Star } from "lucide-react";
 import { getCurrentSeason } from "@/server/public/seasons";
 import { listGameweeks } from "@/server/public/gameweeks";
 import { getGameweekMatches } from "@/server/public/matches";
-import { getSeasonGameweekAwards } from "@/server/public/awards";
+import { getSeasonPoints, type WeekOutcome } from "@/server/public/player-points";
 import { MatchCard } from "@/components/public/match-card";
 import { EmptyState } from "@/components/public/empty-state";
 import { OffSeason } from "@/components/public/off-season";
@@ -30,12 +30,13 @@ export async function SchedulePage({
     return <OffSeason route="schedule" />;
   }
 
-  const [gameweeks, all, competitions, awards] = await Promise.all([
+  const [gameweeks, all, competitions, points] = await Promise.all([
     listGameweeks(season.id),
     getGameweekMatches(season.id),
     listCompetitions(season.id),
-    getSeasonGameweekAwards(season.id),
+    getSeasonPoints(season.id),
   ]);
+  const awards = new Map(points.weeks.map((week) => [week.gameweekId, week]));
 
   const q = (params.q ?? "").trim();
   const matches = all.filter((match) => {
@@ -120,21 +121,7 @@ export async function SchedulePage({
                     The calendar doubles as the list of past winners, which is
                     why player of the week needed no page of its own.
                   */}
-                  {awards.get(gw.id) ? (
-                    <Link
-                      href={`/players/${awards.get(gw.id)!.playerId}`}
-                      className="flex flex-wrap items-center gap-2 text-body text-fg-muted hover:text-fg"
-                    >
-                      <Star className="size-4 shrink-0 text-warning" aria-hidden="true" />
-                      <span className="text-fg">{awards.get(gw.id)!.playerName}</span>
-                      <span className="text-small">
-                        player of the week
-                        {awards.get(gw.id)!.teamName
-                          ? ` · ${awards.get(gw.id)!.teamName}`
-                          : ""}
-                      </span>
-                    </Link>
-                  ) : null}
+                  <WeekAward week={awards.get(gw.id)} />
                   {list.length > 0 ? (
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       {list.map((m) => (
@@ -157,4 +144,42 @@ export async function SchedulePage({
       <FloatingBackToTop />
     </PageContainer>
   );
+}
+
+/**
+ * The Gameweek's Player of the week, or who leads it so far, or the players
+ * level at the top when the admins have to decide. Nothing for a week with no
+ * points yet.
+ */
+function WeekAward({ week }: { week: WeekOutcome | undefined }) {
+  if (!week) return null;
+  if (week.winner) {
+    const status = week.final || week.source === "admin" ? "player of the week" : "leading so far";
+    return (
+      <Link
+        href={`/players/${week.winner.playerId}`}
+        className="flex flex-wrap items-center gap-2 text-body text-fg-muted hover:text-fg"
+      >
+        <Star className="size-4 shrink-0 text-warning" aria-hidden="true" />
+        <span className="text-fg">{week.winner.playerName}</span>
+        <span className="text-small">
+          {status}
+          {week.winner.teamName ? ` · ${week.winner.teamName}` : ""}
+          {week.winner.points !== null ? ` · ${week.winner.points} pts` : ""}
+        </span>
+      </Link>
+    );
+  }
+  if (week.tied.length > 0) {
+    return (
+      <p className="flex flex-wrap items-center gap-2 text-body text-fg-muted">
+        <Star className="size-4 shrink-0 text-warning" aria-hidden="true" />
+        <span className="text-small">
+          {week.tied.map((player) => player.playerName).join(", ")} level on {week.tied[0].points} points
+          after every tie-break — the admins will decide
+        </span>
+      </p>
+    );
+  }
+  return null;
 }

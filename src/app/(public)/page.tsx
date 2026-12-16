@@ -11,6 +11,7 @@ import { getCurrentGameweek } from "@/server/public/gameweeks";
 import { getFixtures, getResults } from "@/server/public/matches";
 import { getCompetitionTables, getSeasonForm } from "@/server/public/standings";
 import { getLeaderboard } from "@/server/public/stats";
+import { getSeasonPoints } from "@/server/public/player-points";
 import { listSeasonHonours, type SeasonHonours } from "@/server/public/honours";
 import { DeadlineCountdown } from "@/components/public/deadline-countdown";
 import { FormGuide } from "@/components/public/form-guide";
@@ -125,6 +126,7 @@ export default async function Home() {
     form,
     seasons,
     vplTables,
+    points,
   ] = await Promise.all([
       competitionsPromise,
       getCurrentGameweek(season.id),
@@ -135,7 +137,11 @@ export default async function Home() {
       getSeasonForm(season.id),
       listSeasonHonours(),
       vplTablesPromise,
+      getSeasonPoints(season.id),
     ]);
+
+  // The MVP race: the top three on points (3 a goal, 2 an assist, 2 a MOTM).
+  const mvpTop = points.mvp?.top.slice(0, 3) ?? [];
 
   // The lead article carries the hero when it has a cover; the rest are cards.
   const [lead, ...moreNews] = news;
@@ -299,7 +305,7 @@ export default async function Home() {
           ) : null}
 
           {/* Who is scoring, and who is on a run. */}
-          {scorers.length > 0 || hottest.length > 0 ? (
+          {scorers.length > 0 || hottest.length > 0 || mvpTop.length > 0 ? (
             <div
               className={cn(
                 "flex min-w-0 flex-col gap-6",
@@ -343,6 +349,53 @@ export default async function Home() {
                             </span>
                           </span>
                           <span className="text-stat font-display text-fg">{row.goals}</span>
+                        </Link>
+                      </li>
+                    ))}
+                  </ol>
+                </section>
+              ) : null}
+
+              {mvpTop.length > 0 ? (
+                <section className="flex flex-col gap-3 rounded-xl bg-bg-elev p-5 shadow-e1">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="text-subtitle font-display text-fg"><Tr en="MVP race" /></h2>
+                    <SectionLink href="/stats#mvp" className="text-small">
+                      Top 10 →
+                    </SectionLink>
+                  </div>
+
+                  <ol className="flex flex-col gap-1">
+                    {mvpTop.map((row, index) => (
+                      <li key={row.playerId}>
+                        <Link
+                          href={`/players/${row.playerId}`}
+                          className="flex items-center gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-bg-hover pointer-coarse:min-h-11"
+                        >
+                          <span
+                            className={
+                              index === 0
+                                ? "w-5 text-center text-rank text-fg"
+                                : "w-5 text-center text-rank text-fg-subtle"
+                            }
+                          >
+                            {index + 1}
+                          </span>
+                          <PlayerAvatar name={row.playerName} photoUrl={row.photoUrl} size={36} />
+                          <span className="flex min-w-0 flex-1 flex-col">
+                            <span className="truncate text-body font-medium text-fg">
+                              {row.playerName}
+                            </span>
+                            <span className="truncate text-small text-fg-subtle">
+                              {[row.teamName, `${row.goals}G ${row.assists}A ${row.motm} MOTM`]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            </span>
+                          </span>
+                          <span className="flex flex-col items-end">
+                            <span className="text-stat font-display text-fg">{row.points}</span>
+                            <span className="text-small text-fg-subtle">pts</span>
+                          </span>
                         </Link>
                       </li>
                     ))}

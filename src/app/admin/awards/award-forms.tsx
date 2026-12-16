@@ -16,11 +16,13 @@ import {
 } from "@/components/ui/select";
 
 /**
- * One award, with the round's or the tournament's evidence beside it.
+ * One award, with the round's, the season's or the tournament's evidence
+ * beside it.
  *
  * The candidates are buttons rather than a pre-filled answer: pressing one
- * fills the picker, which still holds every player. That difference is the
- * whole design — the screen offers, the admin decides.
+ * fills the picker, which still holds every player. For player of the week and
+ * the MVP the picker is an override: "Automatic" (no row) lets the points
+ * decide, and choosing it again undoes an override.
  */
 export function AwardForm({
   kind,
@@ -31,7 +33,7 @@ export function AwardForm({
   currentName,
   note,
 }: {
-  kind: "player_of_the_week" | "player_of_the_tournament";
+  kind: "player_of_the_week" | "player_of_the_tournament" | "player_of_the_season";
   parentId: string;
   players: { id: string; name: string; team: string }[];
   candidates: { id: string; name: string; team: string; why: string }[];
@@ -43,6 +45,8 @@ export function AwardForm({
   const NONE = "__none__";
   const [playerId, setPlayerId] = useState(current ?? NONE);
   const [action, pending] = useToastAction(savePlayerAward, "Award saved.");
+  // Worked out from the points unless an admin overrides it.
+  const automatic = kind !== "player_of_the_tournament";
 
   return (
     <form action={action} className="flex flex-col gap-3">
@@ -52,9 +56,11 @@ export function AwardForm({
 
       {candidates.length > 0 ? (
         <div className="flex flex-col gap-1.5">
-          <span aria-hidden className="text-small text-fg-subtle">Who did most</span>
+          <span aria-hidden className="text-small text-fg-subtle">
+            {automatic ? "Top on points" : "Who did most"}
+          </span>
           <ChipGroup
-            label="Who did most"
+            label={automatic ? "Top on points" : "Who did most"}
             value={candidates.some((c) => c.id === playerId) ? playerId : null}
             onChange={(id) => setPlayerId(id ?? NONE)}
             options={candidates.map((candidate) => ({
@@ -78,13 +84,15 @@ export function AwardForm({
 
       <div className="flex flex-wrap items-end gap-3">
         <div className="flex flex-col gap-1">
-          <Label htmlFor={`${uid}-winner`} className="text-small">Winner</Label>
+          <Label htmlFor={`${uid}-winner`} className="text-small">
+            {automatic ? "Winner (override)" : "Winner"}
+          </Label>
           <Select value={playerId} onValueChange={setPlayerId}>
             <SelectTrigger id={`${uid}-winner`} className="w-full sm:w-64">
               <SelectValue placeholder="Select player…" />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value={NONE}>Nobody</SelectItem>
+              <SelectItem value={NONE}>{automatic ? "Automatic (on points)" : "Nobody"}</SelectItem>
               {players.map((player) => (
                 <SelectItem key={player.id} value={player.id}>
                   {player.name} · {player.team}
@@ -111,7 +119,11 @@ export function AwardForm({
       </div>
 
       {currentName ? (
-        <span className="text-small text-fg-subtle">Currently {currentName}.</span>
+        <span className="text-small text-fg-subtle">
+          {automatic
+            ? `Overridden: ${currentName}. Choose “Automatic” and save to go back to the points.`
+            : `Currently ${currentName}.`}
+        </span>
       ) : null}
     </form>
   );

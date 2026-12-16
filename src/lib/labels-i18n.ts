@@ -71,6 +71,7 @@ export const PAIRS = [
   ["Competition tables", "প্রতিযোগিতার টেবিল"],
   ["Latest news", "সর্বশেষ খবর"],
   ["Golden Boot race", "গোল্ডেন বুটের লড়াই"],
+  ["MVP race", "MVP-র লড়াই"],
   ["In form", "ফর্মে আছেন যারা"],
   [
     "A competitive eFootball organisation — leagues, cups and tournaments, run properly.",
