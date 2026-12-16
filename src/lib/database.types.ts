@@ -1174,6 +1174,7 @@ export type Database = {
           note: string | null
           created_at: string
           club_name: string | null
+          season_id: string | null
         }
         Insert: {
           id?: string
@@ -1186,6 +1187,7 @@ export type Database = {
           note?: string | null
           created_at?: string
           club_name?: string | null
+          season_id?: string | null
         }
         Update: {
           id?: string
@@ -1198,6 +1200,7 @@ export type Database = {
           note?: string | null
           created_at?: string
           club_name?: string | null
+          season_id?: string | null
         }
         Relationships: [
           {
@@ -1219,6 +1222,13 @@ export type Database = {
             columns: ["player_id"]
             isOneToOne: false
             referencedRelation: "players"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "player_awards_season_id_fkey"
+            columns: ["season_id"]
+            isOneToOne: false
+            referencedRelation: "seasons"
             referencedColumns: ["id"]
           },
           {
@@ -2323,7 +2333,7 @@ export type Database = {
       gameweek_status: "active" | "completed"
       match_status: "scheduled" | "live" | "played" | "postponed" | "bye"
       news_status: "draft" | "published"
-      player_award_kind: "player_of_the_week" | "player_of_the_tournament"
+      player_award_kind: "player_of_the_week" | "player_of_the_tournament" | "player_of_the_season"
       player_position: "GK" | "DF" | "MF" | "FW"
       rule_style: "numbered" | "bullet" | "plain"
       season_status: "upcoming" | "active" | "completed"
@@ -2427,7 +2437,7 @@ export const Constants = {
       gameweek_status: ["active", "completed"],
       match_status: ["scheduled", "live", "played", "postponed", "bye"],
       news_status: ["draft", "published"],
-      player_award_kind: ["player_of_the_week", "player_of_the_tournament"],
+      player_award_kind: ["player_of_the_week", "player_of_the_tournament", "player_of_the_season"],
       player_position: ["GK", "DF", "MF", "FW"],
       rule_style: ["numbered", "bullet", "plain"],
       season_status: ["upcoming", "active", "completed"],
