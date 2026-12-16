@@ -11,15 +11,23 @@ type AwardKind = Database["public"]["Enums"]["player_award_kind"];
 type AwardInsert = Database["public"]["Tables"]["player_awards"]["Insert"];
 
 /**
- * Player of the week and player of the tournament.
+ * Player of the week, MVP of the season and player of the tournament.
  *
- * One action for both, because they are one row in one table with one parent
- * apiece. Nothing is computed: the admin picks, and the screen only lays out
- * who did what so the picking is informed.
+ * One action for all three, because they are one row in one table with one
+ * parent apiece. Player of the week and the MVP are worked out from the points
+ * (src/lib/player-points.ts); a row here is the admin overriding that, and
+ * clearing it goes back to the automatic pick. Player of the tournament is
+ * only ever picked.
  */
 
+const PARENT = {
+  player_of_the_week: "gameweek_id",
+  player_of_the_tournament: "competition_id",
+  player_of_the_season: "season_id",
+} as const satisfies Record<AwardKind, string>;
+
 function revalidateAwards() {
-  invalidate(["player_awards"], ["/admin/awards", "/matchday", "/schedule", "/honours", "/"]);
+  invalidate(["player_awards"], ["/admin/awards", "/matchday", "/schedule", "/stats", "/honours", "/"]);
 }
 
 export async function savePlayerAward(
@@ -35,12 +43,10 @@ export async function savePlayerAward(
     const playerId = String(formData.get("player_id") ?? "").trim();
     const note = String(formData.get("note") ?? "").trim();
 
-    if (kind !== "player_of_the_week" && kind !== "player_of_the_tournament") {
-      return fail("Unknown award.");
-    }
-    if (!parentId) return fail("Missing Gameweek or competition.");
+    if (!Object.hasOwn(PARENT, kind)) return fail("Unknown award.");
+    if (!parentId) return fail("Missing Gameweek, competition or season.");
 
-    const column = kind === "player_of_the_week" ? "gameweek_id" : "competition_id";
+    const column = PARENT[kind];
 
     const { data: existing } = await supabase
       .from("player_awards")
@@ -71,7 +77,8 @@ export async function savePlayerAward(
     // No current club is needed: after "Release all squads" every player is a
     // free agent, and a past Gameweek still has its winner. The database
     // judges the pick by the squads of that Gameweek (or that competition's
-    // season) and stores the club and its name as they were (0038).
+    // season, or the season's stat lines for the MVP) and stores the club and
+    // its name as they were (0038, 0060).
     const { data: player } = await supabase
       .from("players")
       .select("id, name")
@@ -86,8 +93,9 @@ export async function savePlayerAward(
     */
     const row: AwardInsert = {
       kind,
-      gameweek_id: kind === "player_of_the_week" ? parentId : null,
-      competition_id: kind === "player_of_the_tournament" ? parentId : null,
+      gameweek_id: column === "gameweek_id" ? parentId : null,
+      competition_id: column === "competition_id" ? parentId : null,
+      season_id: column === "season_id" ? parentId : null,
       player_id: player.id,
       subject_name: player.name,
       note: note || null,

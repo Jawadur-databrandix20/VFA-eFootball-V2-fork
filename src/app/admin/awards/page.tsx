@@ -1,6 +1,8 @@
 import { requireAdmin, can } from "@/server/auth";
 import { authedClient } from "@/server/db";
 import { getCurrentSeason } from "@/server/public/seasons";
+import { getSeasonPoints, type AwardOutcome, type AwardPlayer } from "@/server/public/player-points";
+import { pointsBreakdown, POINTS_RULE, TIE_BREAK_LABEL, TIE_BREAK_RULE } from "@/lib/player-points";
 import { NoAccess } from "@/components/admin/no-access";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -14,15 +16,17 @@ export const metadata = { title: "Awards" };
 type Candidate = { id: string; name: string; team: string; why: string };
 
 /**
- * Player of the week and player of the tournament.
+ * Player of the week, MVP of the season and player of the tournament.
  *
  * Its own page rather than a corner of the Gameweeks one: that page belongs to
  * `gameweeks.manage`, and these awards belong to whoever enters results, which
  * is a different person on a different day.
  *
- * Nothing here is computed. The lists are evidence, not a verdict — a
- * goalkeeper who kept a clean sheet in a final will not be on them and can
- * still win, which is why the picker also holds every player.
+ * Player of the week and the MVP are worked out from the points (3 a goal, 2
+ * an assist, 2 a man of the match; src/lib/player-points.ts) and need nothing
+ * from anyone. An admin can override either at any time; clearing the
+ * override goes back to the automatic pick. Player of the tournament is still
+ * picked by hand: the lists beside it are evidence, not a verdict.
  */
 export default async function AdminAwardsPage({
   searchParams,
@@ -46,18 +50,14 @@ export default async function AdminAwardsPage({
   }
 
   const [
-    { data: gameweeks },
+    points,
     { data: competitions },
     { data: matches },
     { data: stats },
     { data: awards },
     { data: players },
   ] = await Promise.all([
-    supabase
-      .from("gameweeks")
-      .select("id, number, name, is_current")
-      .eq("season_id", season.id)
-      .order("number", { ascending: false }),
+    getSeasonPoints(season.id),
     supabase
       .from("competitions")
       .select("id, code, name, slug")
@@ -78,7 +78,7 @@ export default async function AdminAwardsPage({
       .eq("competitions.season_id", season.id),
     supabase
       .from("player_awards")
-      .select("gameweek_id, competition_id, player_id, subject_name, note"),
+      .select("gameweek_id, competition_id, season_id, player_id, subject_name, note"),
     supabase
       .from("players")
       .select("id, name, teams(name)")
@@ -92,65 +92,33 @@ export default async function AdminAwardsPage({
     team: player.teams?.name ?? "No club",
   }));
 
-  const awardFor = (key: "gameweek_id" | "competition_id", id: string) =>
+  const awardFor = (key: "gameweek_id" | "competition_id" | "season_id", id: string) =>
     (awards ?? []).find((award) => award[key] === id) ?? null;
 
-  /** Which Gameweek and competition each played match belongs to. */
-  const matchGameweek = new Map<string, string | null>();
-  const playedGameweeks = new Set<string>();
-  const motmByGameweek = new Map<string, Set<string>>();
+  /** Man of the match awards per competition. */
   const motmByCompetition = new Map<string, Set<string>>();
-
   for (const match of matches ?? []) {
-    matchGameweek.set(match.id, match.gameweek_id);
-    if (match.gameweek_id) playedGameweeks.add(match.gameweek_id);
-
-    if (match.motm_player_id) {
-      if (match.gameweek_id) {
-        const set = motmByGameweek.get(match.gameweek_id) ?? new Set();
-        set.add(match.motm_player_id);
-        motmByGameweek.set(match.gameweek_id, set);
-      }
-      const set = motmByCompetition.get(match.competition_id) ?? new Set();
-      set.add(match.motm_player_id);
-      motmByCompetition.set(match.competition_id, set);
-    }
+    if (!match.motm_player_id) continue;
+    const set = motmByCompetition.get(match.competition_id) ?? new Set();
+    set.add(match.motm_player_id);
+    motmByCompetition.set(match.competition_id, set);
   }
 
-  /** Goals and assists, totalled per Gameweek and per competition. */
+  /** Goals and assists, totalled per competition. */
   type Tally = { name: string; team: string; goals: number; assists: number };
-  const perGameweek = new Map<string, Map<string, Tally>>();
   const perCompetition = new Map<string, Map<string, Tally>>();
-
-  const add = (
-    into: Map<string, Map<string, Tally>>,
-    key: string,
-    playerId: string,
-    row: { name: string; team: string; goals: number; assists: number },
-  ) => {
-    const bucket = into.get(key) ?? new Map<string, Tally>();
-    const current = bucket.get(playerId) ?? {
-      name: row.name,
-      team: row.team,
+  for (const stat of stats ?? []) {
+    const bucket = perCompetition.get(stat.competition_id) ?? new Map<string, Tally>();
+    const current = bucket.get(stat.player_id) ?? {
+      name: stat.players?.name ?? "Unknown",
+      team: stat.players?.teams?.name ?? "—",
       goals: 0,
       assists: 0,
     };
-    current.goals += row.goals;
-    current.assists += row.assists;
-    bucket.set(playerId, current);
-    into.set(key, bucket);
-  };
-
-  for (const stat of stats ?? []) {
-    const row = {
-      name: stat.players?.name ?? "Unknown",
-      team: stat.players?.teams?.name ?? "—",
-      goals: stat.goals,
-      assists: stat.assists,
-    };
-    const gameweekId = matchGameweek.get(stat.match_id);
-    if (gameweekId) add(perGameweek, gameweekId, stat.player_id, row);
-    add(perCompetition, stat.competition_id, stat.player_id, row);
+    current.goals += stat.goals;
+    current.assists += stat.assists;
+    bucket.set(stat.player_id, current);
+    perCompetition.set(stat.competition_id, bucket);
   }
 
   /**
@@ -189,24 +157,29 @@ export default async function AdminAwardsPage({
     return rows;
   };
 
+  /** The top of the points, as buttons that fill the override picker. */
+  const pointsCandidates = (top: AwardPlayer[]): Candidate[] =>
+    top.map((player) => ({
+      id: player.playerId,
+      name: player.playerName,
+      team: player.teamName ?? "—",
+      why: [`${player.points} pts`, pointsBreakdown(player)].filter(Boolean).join(" · "),
+    }));
+
   /*
-    Only Gameweeks with a played match — a week nobody has played has nobody to
-    give an award to — and then whichever half the filter asked for.
+    Only Gameweeks with a played match (or a pick), newest first, and then
+    whichever half the filter asked for: the weeks still without a winner (the
+    top level on everything, waiting for an admin) or the ones with one.
   */
-  const playedWeeks = (gameweeks ?? []).filter((week) =>
-    playedGameweeks.has(week.id),
-  );
-  const awaiting = playedWeeks.filter(
-    (week) => !awardFor("gameweek_id", week.id),
-  );
+  const playedWeeks = [...points.weeks].reverse();
+  const awaiting = playedWeeks.filter((week) => !week.winner);
   const weeks =
     state === "awaiting"
       ? awaiting
       : state === "chosen"
-        ? playedWeeks.filter((week) =>
-            Boolean(awardFor("gameweek_id", week.id)),
-          )
+        ? playedWeeks.filter((week) => Boolean(week.winner))
         : playedWeeks;
+  const seasonPick = awardFor("season_id", season.id);
 
   return (
     <div className="flex flex-col gap-8">
@@ -214,17 +187,44 @@ export default async function AdminAwardsPage({
         title="Awards"
         description={
           <>
-            {season.name} — player of the week for each Gameweek, and player of
-            the tournament for each competition. You pick; nothing here is
-            worked out automatically.
+            {season.name} — player of the week and the MVP of the season are
+            worked out from the results: {POINTS_RULE} The automatic pick
+            stands unless you choose someone else; set the winner back to
+            “Automatic” to undo your choice. Player of the tournament is yours
+            to pick.
             {awaiting.length > 0
-              ? ` ${awaiting.length} of ${playedWeeks.length} Gameweeks still need one.`
-              : playedWeeks.length > 0
-                ? " Every played Gameweek has one."
-                : ""}
+              ? ` ${awaiting.length} of ${playedWeeks.length} Gameweeks are level at the top and need your decision.`
+              : ""}
           </>
         }
       />
+
+      <section className="flex flex-col gap-3">
+        <h2 className="text-subtitle font-display text-fg">MVP of the season</h2>
+        <p className="text-small text-fg-subtle">
+          The same points over the whole season; final when the season is closed. {TIE_BREAK_RULE}
+        </p>
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex flex-wrap items-center gap-2">
+              {season.name}
+              {points.mvp?.final ? <Badge>final</Badge> : <Badge variant="outline">race</Badge>}
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-3">
+            <AutoLine outcome={points.mvp} picked={Boolean(seasonPick)} />
+            <AwardForm
+              kind="player_of_the_season"
+              parentId={season.id}
+              players={everyone}
+              candidates={pointsCandidates(points.mvp?.top.slice(0, 5) ?? [])}
+              current={seasonPick?.player_id ?? null}
+              currentName={seasonPick?.subject_name ?? null}
+              note={seasonPick?.note ?? null}
+            />
+          </CardContent>
+        </Card>
+      </section>
 
       <section className="flex flex-col gap-3">
         <h2 className="text-subtitle font-display text-fg">
@@ -270,7 +270,8 @@ export default async function AdminAwardsPage({
           Player of the week
         </h2>
         <p className="text-small text-fg-subtle">
-          Only Gameweeks with a played match in them. Newest first.
+          Only Gameweeks with a played match in them. Newest first. A week is
+          final once the next one is made current.
         </p>
         <AwardFilters />
         {weeks.length === 0 ? (
@@ -284,28 +285,27 @@ export default async function AdminAwardsPage({
         ) : (
           <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
             {weeks.map((week) => {
-              const award = awardFor("gameweek_id", week.id);
+              const award = awardFor("gameweek_id", week.gameweekId);
               return (
                 // Marked so the filter check can count these without also
-                // counting the competition cards above, which it does not filter.
-                <Card key={week.id} data-award="week">
+                // counting the other cards on the page, which it does not filter.
+                <Card key={week.gameweekId} data-award="week">
                   <CardHeader>
                     <CardTitle className="flex flex-wrap items-center gap-2">
                       {week.name
                         ? `Gameweek ${week.number} — ${week.name}`
                         : `Gameweek ${week.number}`}
-                      {week.is_current ? <Badge>current</Badge> : null}
+                      {week.isCurrent ? <Badge>current</Badge> : null}
+                      {week.final ? <Badge variant="outline">final</Badge> : null}
                     </CardTitle>
                   </CardHeader>
-                  <CardContent>
+                  <CardContent className="flex flex-col gap-3">
+                    <AutoLine outcome={week} picked={Boolean(award)} />
                     <AwardForm
                       kind="player_of_the_week"
-                      parentId={week.id}
+                      parentId={week.gameweekId}
                       players={everyone}
-                      candidates={candidatesFrom(
-                        perGameweek.get(week.id),
-                        motmByGameweek.get(week.id),
-                      )}
+                      candidates={pointsCandidates(week.top)}
                       current={award?.player_id ?? null}
                       currentName={award?.subject_name ?? null}
                       note={award?.note ?? null}
@@ -318,5 +318,45 @@ export default async function AdminAwardsPage({
         )}
       </section>
     </div>
+  );
+}
+
+/**
+ * What the points say, beside the override: the automatic winner and how the
+ * tie was settled, or the players level on everything, or that an admin's
+ * pick is standing in for it.
+ */
+function AutoLine({ outcome, picked }: { outcome: AwardOutcome | null; picked: boolean }) {
+  if (!outcome) {
+    return <p className="text-small text-fg-subtle">No goals or assists recorded yet.</p>;
+  }
+  const auto = outcome.source === "admin" ? null : outcome;
+  const leader = outcome.top[0];
+  return (
+    <p className="text-small text-fg-muted">
+      {picked ? (
+        <>
+          <span className="font-medium text-fg">Overridden by an admin.</span>{" "}
+          {leader
+            ? `On points it would be ${leader.playerName} (${leader.points} pts).`
+            : null}
+        </>
+      ) : auto?.winner ? (
+        <>
+          Automatic: <span className="font-medium text-fg">{auto.winner.playerName}</span>
+          {auto.winner.teamName ? ` · ${auto.winner.teamName}` : ""} · {auto.winner.points} pts
+          {auto.tieBreak ? ` — level on points, ahead on ${TIE_BREAK_LABEL[auto.tieBreak]}` : ""}
+          {outcome.final ? "." : " (so far)."}
+        </>
+      ) : auto && auto.tied.length > 0 ? (
+        <>
+          <span className="font-medium text-fg">Your decision:</span>{" "}
+          {auto.tied.map((player) => player.playerName).join(", ")} are level on{" "}
+          {auto.tied[0].points} points after every tie-break.
+        </>
+      ) : (
+        "Nobody has any points here yet."
+      )}
+    </p>
   );
 }

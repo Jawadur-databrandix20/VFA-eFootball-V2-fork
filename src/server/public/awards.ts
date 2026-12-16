@@ -7,12 +7,12 @@ import { TAG } from "@/server/cache";
 import { publicClient } from "@/server/db";
 
 /**
- * Player of the week, and player of the tournament.
+ * Player of the tournament: one admin naming one player for a competition.
  *
- * Both are one admin naming one player for a stretch of football, so they are
- * one table and one shape here. The name is the one the player carried when
- * the award was given — a rename never rewrites what happened, which is the
- * rule the honours board has always followed.
+ * Player of the Week and MVP of the Season are worked out from the points,
+ * with an admin's pick on top, in player-points.ts. The name is the one the
+ * player carried when the award was given — a rename never rewrites what
+ * happened, which is the rule the honours board has always followed.
  */
 
 export type PlayerAward = {
@@ -47,46 +47,6 @@ function toAward(row: Row): PlayerAward {
 }
 
 const SELECT = "player_id, subject_name, team_id, club_name, note, teams(name, slug)";
-
-/** The award for one Gameweek, if one has been given. */
-export async function getGameweekAward(gameweekId: string): Promise<PlayerAward | null> {
-  "use cache";
-  cacheLife("days");
-  cacheTag(TAG.gameweeks, TAG.honours);
-
-  const data = mustMaybe(await publicClient()
-    .from("player_awards")
-    .select(SELECT)
-    .eq("gameweek_id", gameweekId)
-    .maybeSingle());
-
-  return data ? toAward(data as Row) : null;
-}
-
-/**
- * Every Gameweek's winner in a season, by Gameweek id.
- *
- * The calendar shows all of them at once, and a query per Gameweek would be
- * thirty-odd round trips for a page that is one list.
- */
-export async function getSeasonGameweekAwards(
-  seasonId: string,
-): Promise<Map<string, PlayerAward>> {
-  "use cache";
-  cacheLife("days");
-  cacheTag(TAG.gameweeks, TAG.honours);
-
-  const data = must(await publicClient()
-    .from("player_awards")
-    .select(`gameweek_id, ${SELECT}, gameweeks!inner(season_id)`)
-    .eq("gameweeks.season_id", seasonId));
-
-  const byGameweek = new Map<string, PlayerAward>();
-  for (const row of (data ?? []) as (Row & { gameweek_id: string })[]) {
-    byGameweek.set(row.gameweek_id, toAward(row));
-  }
-  return byGameweek;
-}
 
 /** The award for one competition, if that tournament has finished with one. */
 export async function getCompetitionAward(
@@ -128,24 +88,24 @@ export async function getAllCompetitionAwards(): Promise<Map<string, PlayerAward
   return byCompetition;
 }
 
-/** How many of each a player has won, ever — the counts on their page. */
+/**
+ * How many times a player has been player of the tournament, ever — the count
+ * on their page. Player of the Week and MVP are counted from the points with
+ * the picks on top (getPlayerAwardTally in player-points.ts), since most of
+ * them are worked out and have no row here.
+ */
 export async function getPlayerAwardCounts(
   playerId: string,
-): Promise<{ week: number; tournament: number }> {
+): Promise<{ tournament: number }> {
   "use cache";
   cacheLife("days");
   cacheTag(TAG.honours, TAG.players);
 
-  const data = must(await publicClient()
+  const { count, error } = await publicClient()
     .from("player_awards")
-    .select("kind")
-    .eq("player_id", playerId));
-
-  let week = 0;
-  let tournament = 0;
-  for (const row of data ?? []) {
-    if (row.kind === "player_of_the_week") week++;
-    else tournament++;
-  }
-  return { week, tournament };
+    .select("id", { count: "exact", head: true })
+    .eq("player_id", playerId)
+    .eq("kind", "player_of_the_tournament");
+  if (error) throw new Error(`Supabase read failed: ${error.message}`);
+  return { tournament: count ?? 0 };
 }

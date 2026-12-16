@@ -2,11 +2,12 @@ import Link from "next/link";
 import { PageContainer } from "@/components/ui/page-container";
 import { Suspense } from "react";
 import { ListSkeleton } from "@/components/public/list-skeleton";
-import { Star } from "lucide-react";
 import { getCurrentSeason } from "@/server/public/seasons";
 import { getCurrentGameweek } from "@/server/public/gameweeks";
 import { getMatchesInGameweek } from "@/server/public/matches";
-import { getGameweekAward } from "@/server/public/awards";
+import { getSeasonPoints } from "@/server/public/player-points";
+import { AwardPlayerCard } from "@/components/public/award-player";
+import { POINTS_RULE } from "@/lib/player-points";
 import { listCompetitions } from "@/server/public/competitions";
 import { MatchList } from "@/components/public/match-list";
 import { DeadlineCountdown } from "@/components/public/deadline-countdown";
@@ -78,11 +79,22 @@ export async function MatchdayPage({ searchParams }: { searchParams: MatchdaySea
     );
   }
 
-  const [all, competitions, award] = await Promise.all([
+  const [all, competitions, points] = await Promise.all([
     getMatchesInGameweek(gameweek.id),
     listCompetitions(season.id),
-    getGameweekAward(gameweek.id),
+    getSeasonPoints(season.id),
   ]);
+
+  /*
+    Player of the week: the last finished Gameweek's winner, and who leads this
+    one so far. A week is final once the next one is made current.
+  */
+  const thisWeek = points.weeks.find((week) => week.gameweekId === gameweek.id) ?? null;
+  const lastWeek =
+    points.weeks
+      .filter((week) => week.final && week.number < gameweek.number && (week.winner || week.tied.length > 0))
+      .at(-1) ?? null;
+  const thisWeekShown = thisWeek && (thisWeek.winner || thisWeek.tied.length > 0) ? thisWeek : null;
 
   // Counted before the filters, because "9 of 20 played" is a fact about the
   // round and must not change when someone searches for a club.
@@ -125,26 +137,30 @@ export async function MatchdayPage({ searchParams }: { searchParams: MatchdaySea
           <StatTile label="Goals" value={goals} />
         </div>
 
-        {/*
-          Only once it has been chosen — mid-round the page says nothing about
-          it rather than showing an empty slot waiting to be filled.
-        */}
-        {award ? (
+        {lastWeek || thisWeekShown ? (
           <section className="flex flex-col gap-2">
-            <h2 className="text-subtitle font-display text-fg">Player of the week</h2>
-            <Link
-              href={`/players/${award.playerId}`}
-              className="flex flex-wrap items-center gap-3 rounded-xl bg-bg-elev p-4 shadow-e1 transition-colors hover:bg-bg-hover"
-            >
-              <Star className="size-5 shrink-0 text-warning" aria-hidden="true" />
-              <span className="text-subtitle font-display text-fg">{award.playerName}</span>
-              {award.teamName ? (
-                <span className="text-body text-fg-muted">{award.teamName}</span>
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h2 className="text-subtitle font-display text-fg">Player of the week</h2>
+              <Link href="/stats#mvp" className="text-small text-fg-subtle hover:text-fg">
+                MVP race →
+              </Link>
+            </div>
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              {lastWeek ? (
+                <AwardPlayerCard outcome={lastWeek} label={`Gameweek ${lastWeek.number}`} />
               ) : null}
-              {award.note ? (
-                <span className="w-full text-small text-fg-subtle">{award.note}</span>
+              {thisWeekShown ? (
+                <AwardPlayerCard
+                  outcome={thisWeekShown}
+                  label={
+                    thisWeekShown.source === "admin"
+                      ? `Gameweek ${thisWeekShown.number}`
+                      : `Leading Gameweek ${thisWeekShown.number} so far`
+                  }
+                />
               ) : null}
-            </Link>
+            </div>
+            <p className="text-small text-fg-subtle">{POINTS_RULE}</p>
           </section>
         ) : null}
 

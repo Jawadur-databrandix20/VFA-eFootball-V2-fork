@@ -377,7 +377,7 @@ if (playingTeam) {
     const waiting = await get("/admin/awards?state=awaiting", cookie);
     const chosen = await get("/admin/awards?state=chosen", cookie);
     check(
-      "/admin/awards: still-to-pick and already-picked account for every Gameweek",
+      "/admin/awards: needs-a-decision and has-a-winner account for every Gameweek",
       waiting.status === 200 &&
         chosen.status === 200 &&
         weekCards(waiting.body) + weekCards(chosen.body) === total,

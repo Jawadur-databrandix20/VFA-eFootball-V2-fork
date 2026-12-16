@@ -16,6 +16,8 @@ const OFFICIAL = [
   "src/server/public/stats.ts",
   "src/server/public/competitions.ts",
   "src/server/public/awards.ts",
+  "src/server/public/player-points.ts",
+  "src/lib/player-points.ts",
   "src/server/public/honours.ts",
   "src/server/public/matches.ts",
   "src/server/admin/season-close.ts",
